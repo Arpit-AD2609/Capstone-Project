@@ -1,0 +1,575 @@
+// PLACIVO — Student Profile / Talent Profile database schema.
+// Scope: PROFILE-001, TALENT-002/003/005/007/009/011/013/015, RESUME-001/002, INTEG-002 (this pass).
+// Also in scope: the T&P Admin foundational slice — AdminUser (mock identity
+// only, mirroring Student's mock-auth pattern), Company, and Job (creation +
+// deterministic eligibility criteria fields + draft/publish/close lifecycle).
+// Out of scope for this pass: real auth (User/Role/JWT), Application,
+// EligibilityResult/EligibilityOverride (the rule engine that evaluates a
+// student against a Job — Job only *carries* the criteria here), JobVersion
+// (immutable per-edit snapshots — deferred until Application/EligibilityResult
+// exist to actually depend on historical snapshots), JobRequirement/JD
+// Analyzer (AI extraction — a separate apps/ai capability),
+// Evidence/verification workflow, DSA/OA/MCQ, Interview, Chatbot,
+// Notifications, Analytics.
+// One module's tables are only ever queried by that module's repository (apps/api/src/modules/<domain>),
+// per ARCHITECTURE.md §6.3/§13 — Prisma is the shared client, but the boundary is enforced in application code.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Core student identity (owned by the `students` module — PROFILE-001)
+// ---------------------------------------------------------------------------
+
+model Student {
+  id             String   @id @default(cuid())
+  // No auth system yet (per instruction) — this id is what the mock-auth
+  // middleware injects as req.studentId. Email kept unique so this table is
+  // ready to become 1:1 with a future `User` row without a shape change.
+  email          String   @unique
+  fullName       String
+  phone          String?
+  dateOfBirth    DateTime?
+  gender         String?
+  location       String?
+  // An externally-hosted avatar link (legacy / optional).
+  photoUrl       String?
+  // Storage key for an avatar the student uploaded through the app — bytes
+  // live in shared/storage, only the key is persisted here (CLAUDE.md §4:
+  // files never go through the DB as blobs). When set, it takes precedence
+  // over photoUrl on the client.
+  photoStorageKey String?
+  // Short student-authored tagline shown on the dashboard's profile header —
+  // e.g. "B.Tech CSE '28 | DSA with C++ | 2x hackathon finalist". Optional,
+  // student-entered only; never AI-generated, per CLAUDE.md §5's "never
+  // fabricate student information."
+  bio            String?
+
+  college        String?
+  degree         String?
+  branch         String?
+  graduationYear Int?
+
+  // Fast-lookup academic snapshot, per ARCHITECTURE.md §8.1 — kept in sync by
+  // the academic submodule whenever a new SemesterRecord is added.
+  currentCgpa       Float?
+  activeBacklogs    Int      @default(0)
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  semesterRecords    SemesterRecord[]
+  priorEducation     PriorEducation[]
+  skills             Skill[]
+  projects           Project[]
+  experiences        Experience[]
+  certifications     Certification[]
+  hackathons         Hackathon[]
+  openSourceEntries  OpenSourceContribution[]
+  externalProfiles   ExternalPlatformProfile[]
+  resumeVersions     ResumeVersion[]
+  resumeExtractions  ResumeExtraction[]
+
+  @@map("students")
+}
+
+// ---------------------------------------------------------------------------
+// Academic History (TALENT-002) — never overwritten, per FR-200
+// ---------------------------------------------------------------------------
+
+model SemesterRecord {
+  id           String   @id @default(cuid())
+  studentId    String
+  student      Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  semester     Int
+  sgpa         Float?
+  cgpa         Float?
+  backlogCount Int      @default(0)
+  notes        String?
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([studentId, semester])
+  @@index([studentId])
+  @@map("semester_records")
+}
+
+enum PriorEducationLevel {
+  TENTH
+  TWELFTH
+  DIPLOMA
+}
+
+model PriorEducation {
+  id          String              @id @default(cuid())
+  studentId   String
+  student     Student             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  level       PriorEducationLevel
+  institute   String?
+  board       String?
+  percentage  Float?
+  yearOfPassing Int?
+
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@unique([studentId, level])
+  @@index([studentId])
+  @@map("prior_education")
+}
+
+// ---------------------------------------------------------------------------
+// Skills (TALENT-003) — evidence linking (TALENT-004) deferred to the Evidence
+// module (not built this pass); `source` is present now so it's ready.
+// ---------------------------------------------------------------------------
+
+enum SkillCategory {
+  LANGUAGE
+  FRAMEWORK
+  LIBRARY
+  DATABASE
+  CLOUD
+  DEVOPS
+  AI_ML
+  DSA
+  CS_FUNDAMENTALS
+  WEB
+  MOBILE
+  OTHER
+}
+
+enum ProficiencyLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+enum DataSource {
+  USER_ENTERED
+  DOCUMENT_EXTRACTED
+  API_IMPORTED
+  AI_EXTRACTED
+  ADMIN_VERIFIED
+  EXTERNALLY_VERIFIED
+}
+
+model Skill {
+  id               String           @id @default(cuid())
+  studentId        String
+  student          Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  name             String
+  category         SkillCategory
+  proficiency      ProficiencyLevel @default(BEGINNER)
+  experienceMonths Int?
+  source           DataSource       @default(USER_ENTERED)
+
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([studentId, name])
+  @@index([studentId, category])
+  @@map("skills")
+}
+
+// ---------------------------------------------------------------------------
+// Project Portfolio (TALENT-005 / TALENT-006 stub)
+// ---------------------------------------------------------------------------
+
+model Project {
+  id            String     @id @default(cuid())
+  studentId     String
+  student       Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  name          String
+  description   String?
+  problemSolved String?
+  technologies  String[]   @default([])
+  githubUrl     String?
+  demoUrl       String?
+  role          String?
+  projectType   String?
+  achievement   String?
+  startDate     DateTime?
+  endDate       DateTime?
+  hackathonId   String?
+  hackathon     Hackathon? @relation(fields: [hackathonId], references: [id], onDelete: SetNull)
+
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([studentId])
+  @@map("projects")
+}
+
+// ---------------------------------------------------------------------------
+// Experience (TALENT-007)
+// ---------------------------------------------------------------------------
+
+enum ExperienceType {
+  INTERNSHIP
+  WORK
+  FREELANCE
+  RESEARCH
+  VOLUNTEERING
+  LEADERSHIP
+}
+
+model Experience {
+  id           String         @id @default(cuid())
+  studentId    String
+  student      Student        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  type         ExperienceType
+  organization String
+  role         String
+  description  String?
+  technologies String[]       @default([])
+  startDate    DateTime?
+  endDate      DateTime?
+
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([studentId])
+  @@map("experience")
+}
+
+// ---------------------------------------------------------------------------
+// Certifications (TALENT-013) — verification state machine (TALENT-014) is
+// modeled here (the enum + default UNVERIFIED), but the T&P review queue
+// (EVID-005/006) is not built this pass — no code path sets VERIFIED yet.
+// ---------------------------------------------------------------------------
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+model Certification {
+  id                 String              @id @default(cuid())
+  studentId          String
+  student            Student             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  name               String
+  issuer             String
+  issueDate          DateTime?
+  expiryDate         DateTime?
+  credentialId       String?
+  credentialUrl      String?
+  fileStorageKey     String?
+  associatedSkills   String[]            @default([])
+  verificationStatus VerificationStatus  @default(UNVERIFIED)
+
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([studentId, verificationStatus])
+  @@map("certifications")
+}
+
+// ---------------------------------------------------------------------------
+// Hackathons (TALENT-009)
+// ---------------------------------------------------------------------------
+
+model Hackathon {
+  id                 String              @id @default(cuid())
+  studentId          String
+  student            Student             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  name               String
+  organizer          String?
+  eventDate          DateTime?
+  position            String?
+  teamName           String?
+  projectName        String?
+  technologies       String[]            @default([])
+  certificateStorageKey String?
+  githubUrl          String?
+  demoUrl            String?
+  achievement        String?
+  verificationStatus VerificationStatus  @default(UNVERIFIED)
+
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  projects           Project[]
+
+  @@index([studentId])
+  @@map("hackathons")
+}
+
+// ---------------------------------------------------------------------------
+// Open Source Contributions (TALENT-011)
+// ---------------------------------------------------------------------------
+
+model OpenSourceContribution {
+  id               String     @id @default(cuid())
+  studentId        String
+  student          Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  repository       String
+  organization     String?
+  contributionType String?
+  prLink           String?
+  issueLink        String?
+  description      String?
+  role             String?
+  contributionDate DateTime?
+  evidenceStorageKey String?
+  source           DataSource @default(USER_ENTERED)
+
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@index([studentId])
+  @@map("open_source_contributions")
+}
+
+// ---------------------------------------------------------------------------
+// External Platform Profiles (INTEG-002) — generic model per ARCHITECTURE.md §9.
+// This pass: manual entry only (username/URL). No adapter fetch/sync yet.
+// ---------------------------------------------------------------------------
+
+enum ExternalPlatform {
+  GITHUB
+  LINKEDIN
+  LEETCODE
+  CODECHEF
+  HACKERRANK
+}
+
+model ExternalPlatformProfile {
+  id                 String              @id @default(cuid())
+  studentId          String
+  student            Student             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  platform           ExternalPlatform
+  username           String?
+  profileUrl         String
+  statistics         Json?
+  lastSyncedAt       DateTime?
+  verificationStatus VerificationStatus  @default(UNVERIFIED)
+  source             DataSource          @default(USER_ENTERED)
+
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@unique([studentId, platform])
+  @@index([studentId])
+  @@map("external_platform_profiles")
+}
+
+// ---------------------------------------------------------------------------
+// Resume Versions (RESUME-001/002) — history, never overwritten, per FR-208.
+// AI extraction/generation (RESUME-003 onward) is not built this pass.
+// ---------------------------------------------------------------------------
+
+enum ResumeSource {
+  UPLOADED
+  GENERATED
+}
+
+enum ResumeStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+model ResumeVersion {
+  id             String       @id @default(cuid())
+  studentId      String
+  student        Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  source         ResumeSource @default(UPLOADED)
+  filename       String
+  // File-backed fields — populated for UPLOADED resumes. GENERATED resumes
+  // carry their content in `generatedContent` instead of a stored file
+  // (roadmap RESUME-010: export is browser print-to-PDF, not a server file).
+  storageKey     String?
+  fileType       String?
+  fileSizeBytes  Int?
+  version        Int
+  status         ResumeStatus @default(ACTIVE)
+  targetJobId    String?
+
+  // GENERATED resumes only — the schema-validated ATS content from apps/ai
+  // (structured data, not a file blob) plus the chosen template id.
+  generatedContent Json?
+  templateId       String?
+
+  createdAt      DateTime     @default(now())
+
+  extraction     ResumeExtraction?
+
+  @@index([studentId, source, createdAt])
+  @@map("resume_versions")
+}
+
+// ---------------------------------------------------------------------------
+// Resume Extraction (RESUME-003/004) — AI-extracted data lands here, PENDING
+// student confirmation. This is NOT the talent-profile submodule tables —
+// see ARCHITECTURE.md §11's confirmation boundary. Only resumes.service
+// (via each submodule's own service interface) writes into those tables,
+// and only after the student confirms.
+// ---------------------------------------------------------------------------
+
+enum ResumeExtractionStatus {
+  PENDING
+  CONFIRMED
+  DISCARDED
+  FAILED
+}
+
+model ResumeExtraction {
+  id              String                 @id @default(cuid())
+  resumeVersionId String                 @unique
+  resumeVersion   ResumeVersion          @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+  studentId       String
+  student         Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  status          ResumeExtractionStatus @default(PENDING)
+  extractedData   Json
+  failureReason   String?
+  confirmedAt     DateTime?
+
+  createdAt       DateTime               @default(now())
+
+  @@index([studentId, status])
+  @@map("resume_extractions")
+}
+
+// ---------------------------------------------------------------------------
+// AI Interaction Log — owned by the `audit` module per ARCHITECTURE.md §12.2:
+// every shared/ai-client call writes exactly one entry here, success or
+// failure. No FK to Student — an audit trail must outlive the row it
+// concerns.
+// ---------------------------------------------------------------------------
+
+enum AIInteractionStatus {
+  SUCCESS
+  FAILURE
+}
+
+model AIInteractionLog {
+  id            String               @id @default(cuid())
+  studentId     String?
+  capability    String
+  promptVersion String
+  model         String
+  status        AIInteractionStatus
+  latencyMs     Int
+  errorMessage  String?
+
+  createdAt     DateTime             @default(now())
+
+  @@index([capability, createdAt])
+  @@map("ai_interaction_logs")
+}
+
+// ---------------------------------------------------------------------------
+// T&P Admin foundational slice — Company + Job (owned by the `companies` and
+// `jobs` modules respectively). AdminUser is the mock-auth-only identity that
+// mockAdminMiddleware attaches as req.adminId, mirroring Student's role for
+// mockAuthMiddleware — see shared/middleware/mock-admin-auth.middleware.ts.
+// ---------------------------------------------------------------------------
+
+model AdminUser {
+  id       String @id @default(cuid())
+  email    String @unique
+  fullName String
+  // Plain string, not an enum — PROJECT_SPECIFICATION.md §2.3 names a Super
+  // Admin tier, but no behavior differs by role yet. Kept as data so the seam
+  // exists without a schema change once real RBAC (requireRole) lands.
+  role     String @default("TP_ADMIN")
+
+  companies Company[]
+  jobs      Job[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("admin_users")
+}
+
+model Company {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  industry    String?
+  description String?
+  website     String?
+  logoUrl     String?
+
+  hrContactName  String?
+  hrContactEmail String?
+  hrContactPhone String?
+
+  // Companies referenced by historical jobs must never be hard-deleted
+  // (PROJECT_SPECIFICATION.md §5.3) — `isActive` is the only removal path.
+  isActive Boolean @default(true)
+
+  createdById String
+  createdBy   AdminUser @relation(fields: [createdById], references: [id])
+
+  jobs Job[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("companies")
+}
+
+enum JobStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+model Job {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  role             String
+  description      String
+  selectionProcess String?
+  applicationLink  String?
+
+  status              JobStatus @default(DRAFT)
+  applicationDeadline DateTime?
+  publishedAt         DateTime?
+
+  // Deterministic eligibility criteria only — CLAUDE.md §5: hard eligibility
+  // (branch/CGPA/backlog/graduation year) is never AI-decided. These are the
+  // rule engine's future inputs; evaluating a student against them
+  // (EligibilityResult) is out of scope for this pass.
+  eligibleBranches       String[] @default([])
+  minCgpa                Float?
+  maxActiveBacklogs      Int?
+  minGraduationYear      Int?
+  maxGraduationYear      Int?
+  requiredSkills         String[] @default([])
+  requiredCertifications String[] @default([])
+
+  createdById String
+  createdBy   AdminUser @relation(fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([status])
+  @@map("jobs")
+}
